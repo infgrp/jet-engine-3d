@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b3554">
+  <title>제트 엔진 원리 탐구 · 터보팬부터 스크램제트까지 3차원 모형</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✈</text></svg>">
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo" aria-hidden="true">✈</span>제트 엔진 원리 탐구</h1>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="모형 고르기"></nav>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage" aria-label="3차원 모형">
+      <canvas id="canvas" tabindex="0" aria-label="제트 엔진 3차원 모형. 드래그하여 돌리고, 휠로 확대하며, 부품을 누르면 설명이 나옵니다."></canvas>
+      <div id="tags" class="tags" aria-hidden="true"></div>
+      <div class="unavailable" id="unavailable" role="status" hidden></div>
+      <div class="cam-bar"><span class="bar-title">시점</span><div id="cams" class="cams"></div>
+        <span class="zoom"><button type="button" id="zoom-in" title="확대 (+)">＋</button><button type="button" id="zoom-out" title="축소 (−)">－</button><button type="button" id="spin" aria-pressed="false" title="장면을 천천히 돌림">⟳ 자동 회전</button></span></div>
+      <div class="tool-bar">
+        <div class="seg" id="shell-mode" role="group" aria-label="겉면 보기">
+          <button type="button" data-m="cut" aria-pressed="true" title="앞쪽을 잘라 내어 안을 본다">✂ 잘라 보기</button>
+          <button type="button" data-m="glass" aria-pressed="false" title="겉면 전체를 반투명하게">◌ 반투명</button>
+          <button type="button" data-m="closed" aria-pressed="false" title="겉면을 닫은 실제 겉모습">■ 겉모습</button>
+        </div>
+        <button type="button" id="show-labels" class="tb" aria-pressed="true" title="부품 이름표를 보이거나 숨긴다 (L)">🏷 부품 이름 숨기기</button>
+        <button type="button" id="sound" class="tb" aria-pressed="false" title="회전수와 배기 세기에 맞춘 제트 엔진 소리(굉음 · 날개 소리)를 낸다">🔇 엔진 소리 켜기</button>
+        <span class="speed" id="vol-wrap" hidden><label for="vol">음량</label><input id="vol" type="range" min="0" max="1.5" step="0.05" value="0.7"></span>
+        <button type="button" id="pure" class="tb" aria-pressed="false" title="이름표·기체 색·흐름 알갱이·옆 판을 모두 감추고 엔진이 움직이는 모습만 본다 (P)">🎬 작동만 보기</button>
+        <label class="sw" title="그림자 (느린 컴퓨터에서는 끄세요)"><input type="checkbox" id="show-quality" checked> 그림자</label>
+        <span class="speed"><label for="speed">시간</label><input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="speed-out">×1</output></span>
+        <button type="button" id="pause" class="tb" aria-pressed="false">❚❚ 멈춤</button>
+        <button type="button" id="fullscreen" class="tb" title="전체 화면">⛶</button>
+      </div>
+      <p class="hint">왼쪽 드래그: 회전 · 휠: 마우스 쪽으로 확대 · 오른쪽 드래그: 이동 · 두 번 클릭: 그곳으로 다가가기 · 부품 클릭: 설명 · L: 이름표 · P: 작동만 보기 · 스페이스: 멈춤</p>
+    </section>
+
+    <aside class="panel" aria-label="설명과 조작">
+      <section class="card head">
+        <h2 id="p-title"></h2>
+        <p id="p-sub" class="sub"></p>
+        <div id="chain" class="chain" aria-label="에너지 전환"></div>
+        <div id="strokes" class="strokes" hidden></div>
+        
+      </section>
+      <section class="card">
+        <h3>조작</h3>
+        <div id="controls" class="controls"></div>
+      </section>
+      <section class="card">
+        <h3>지금 값</h3>
+        <dl id="readouts" class="readouts"></dl>
+        <canvas id="graph" class="graph" aria-label="그래프"></canvas>
+        <p id="graph-note" class="graph-note"></p>
+      </section>
+      <section class="card info-card" id="info-card" aria-live="polite">
+        <h3 id="info-title">부품 설명</h3>
+        <p id="info"></p>
+      </section>
+      <section class="card explain" id="explain"></section>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
