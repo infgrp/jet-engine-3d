@@ -139,3 +139,7 @@ body.pure .panel, body.pure .cam-bar, body.pure .hint { display: none; }
 .tb[aria-pressed="true"] { background: linear-gradient(135deg, #8fe3ff, #4fb8ff); color: #04233a; font-weight: 700; }
 
 [hidden] { display: none !important; }
+
+/* 어두운 배경: 밤 시험장 — 불꽃 · 충격 다이아몬드가 잘 보인다 */
+body.night .stage { background: radial-gradient(1100px 700px at 50% 40%, #1a2533 0%, #0a1018 60%, #030507 100%); }
+body.night .hint { color: rgba(200,220,240,.55); }

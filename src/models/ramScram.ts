@@ -5,7 +5,8 @@ import type { Ctx, Model, ModelApi } from "../core/types";
 import { V3, clamp, lerp } from "../core/util";
 import { ramjet, scramjet, type Perf } from "../jet/cycle";
 import { isa } from "../jet/gas";
-import { AxialFlow, GlowBlobs, casing, makePlume, shockCone, solid, tempColor } from "../jet/parts";
+import { AxialFlow, GlowBlobs, casing, shockCone, solid, tempColor } from "../jet/parts";
+import { makeJet } from "../jet/plume";
 import { drawIsp, drawStations, drawTS } from "./graphs";
 
 const SIDE = -Math.PI / 2;
@@ -23,6 +24,7 @@ export const ramjetModel: Model = {
     { id: "spd", label: "흐름 보기 빠르기", min: 0, max: 100, step: 1, value: 30 },
     { id: "graph", type: "select", label: "그래프", value: "st", options: [["st", "엔진 속 위치별 압력 · 온도 · 속도"], ["ts", "T-s 선도"], ["isp", "엔진 종류별 비추력 비교"]] },
     { id: "showFlow", type: "check", label: "공기 · 가스 흐름 알갱이 (색 = 온도)", value: true },
+    { id: "night", type: "check", label: "🌙 어두운 배경 (밤 시험장 — 불꽃이 잘 보임)", value: false },
   ],
   explain: `
     <h3>램제트의 원리</h3>
@@ -62,7 +64,7 @@ export const ramjetModel: Model = {
     const ns = MeshBuilder.CreateDisc("normalShock", { radius: 1, tessellation: 48 }, scene); ns.rotation.y = Math.PI / 2;
     const nsM = new StandardMaterial("nsMat", scene); nsM.disableLighting = true; nsM.diffuseColor = Color3.Black(); nsM.emissiveColor = Color3.FromHexString("#ffffff"); nsM.alpha = 0.35; nsM.backFaceCulling = false; nsM.disableDepthWrite = true;
     ns.material = nsM; ns.isPickable = false; ns.metadata = { noShadow: true, noOcclude: true };
-    const plume = makePlume(ctx, "ramPlume", 20, 3.3, 40);
+    const jet = makeJet(ctx, "ramJet", 20, 3.3, 52);
     // 흐름
     const pathIn: [number, number, number][] = [[-30, 0.1, 3.0], [-17, 0.1, 3.0], [-12, 1.3, 3.1], [LIP, 1.95, 3.15], [-6, 1.95, 3.2], [-3, 0.95, 3.45], [0, 0.1, 3.5], [16, 0.1, 3.45], [17.8, 0.1, 2.3], [20, 0.1, 3.2], [40, 0.1, 3.6]];
     const flow = new AxialFlow(ctx, "ramFlow", pathIn, 700, 0.26);
@@ -98,6 +100,7 @@ export const ramjetModel: Model = {
       update(dt) {
         const p = recompute(), M0 = ctx.num("M0");
         st.time += dt;
+        document.body.classList.toggle("night", !!ctx.val("night"));
         const s = 0.05 + 2.2 * Math.pow(ctx.num("spd") / 100, 2);
         const burning = p.F > 0 && ctx.num("phi") > 0.05 && M0 >= 0.5;
         const T4 = p.tt4;
@@ -117,7 +120,7 @@ export const ramjetModel: Model = {
         tNote.hidden = st.pure || !tNote.el.textContent;
         // 배기
         const T9 = p.stations.find((q) => q.id === "9")?.T ?? 300;
-        plume.update(st.pure ? 0 : clamp(p.V9 / 1400, 0, 1.2) * (burning ? 1 : 0.15), tempColor(T9 + 300), burning && !st.pure ? 0.9 : 0, 3.6, 3.3);
+        jet.update(dt, { on: M0 > 0.05, T: burning ? T9 + 300 : 400, M: p.stations.find((q) => q.id === "9")!.M, rExit: 3.3, kind: burning ? "ab" : "dry", power: clamp(p.V9 / 1600, 0, 1), flowSpeed: 2 + 8 * Math.pow(ctx.num("spd") / 100, 2) * 2 });
         if (!st.pure && ctx.val("showFlow")) {
           const pr = prof(p);
           flow.update(dt, (x) => (0.6 + 0.012 * sampleAt(pr, x, (q) => q.V)) * s * (M0 < 0.05 ? 0.02 : 1), (x) => tempColor(sampleAt(pr, x, (q) => q.T)));
@@ -160,6 +163,7 @@ export const scramjetModel: Model = {
     { id: "spd", label: "흐름 보기 빠르기", min: 0, max: 100, step: 1, value: 30 },
     { id: "graph", type: "select", label: "그래프", value: "st", options: [["st", "엔진 속 위치별 압력 · 온도 · 속도"], ["ts", "T-s 선도"], ["isp", "엔진 종류별 비추력 비교"]] },
     { id: "showFlow", type: "check", label: "공기 · 가스 흐름 알갱이 (색 = 온도)", value: true },
+    { id: "night", type: "check", label: "🌙 어두운 배경 (밤 시험장 — 불꽃이 잘 보임)", value: false },
   ],
   explain: `
     <h3>스크램제트 = Supersonic Combustion RAMJET</h3>
@@ -212,8 +216,7 @@ export const scramjetModel: Model = {
     const flow = new AxialFlow(ctx, "scFlow", chan.map(([x, a, b]) => [x, a, b]), 900, 0.26, { thMin: 0, thMax: 0 });
     // AxialFlow 는 반지름 · 각으로 놓으므로, 각 0 (y 방향) + 반지름 = y 로 쓰고 z 는 따로 흩뿌린다
     const zs = new Float32Array(900).map(() => (Math.random() * 2 - 1) * (W / 2 - 0.3));
-    const plumeM = new StandardMaterial("scPlume", scene); plumeM.disableLighting = true; plumeM.diffuseColor = Color3.Black(); plumeM.emissiveColor = Color3.FromHexString("#c79bff"); plumeM.alpha = 0.25; plumeM.backFaceCulling = false; plumeM.disableDepthWrite = true;
-    const plumeP = MeshBuilder.CreatePlane("scPlumePlane", { width: 1, height: W }, scene); plumeP.material = plumeM; plumeP.isPickable = false; plumeP.metadata = { noShadow: true, noOcclude: true };
+    const scJet = makeJet(ctx, "scJet", xF, 2.0, 46, { flatZ: 1.9, tilt: -0.13, y: (yF + cowlY) / 2 - 1.2 });
     const helpers: AbstractMesh[] = [flow.mesh, ...shocks];
     const XS: Record<string, number> = { "0": -36, "3": xD, "4": xE + 3, "9": xF };
     const bands = [{ x0: xA, x1: cowlLip, name: "램프 (충격파 압축)", col: "rgba(191,230,255,.16)" }, { x0: cowlLip, x1: -2, name: "격리 덕트", col: "rgba(88,182,255,.14)" }, { x0: -2, x1: xE + 4, name: "초음속 연소실", col: "rgba(201,155,255,.18)" }, { x0: xE + 4, x1: xF, name: "확장 노즐 (기체 뒷면)", col: "rgba(201,183,168,.14)" }];
@@ -246,6 +249,7 @@ export const scramjetModel: Model = {
       update(dt) {
         const p = recompute(), M0 = ctx.num("M0");
         st.time += dt;
+        document.body.classList.toggle("night", !!ctx.val("night"));
         const s = 0.05 + 2.2 * Math.pow(ctx.num("spd") / 100, 2);
         const burning = p.ok && ctx.num("phi") > 0.05;
         flame.mesh.setEnabled(burning);
@@ -270,9 +274,7 @@ export const scramjetModel: Model = {
         shockMat.alpha = 0.22 + 0.15 * clamp((M0 - 4) / 6, 0, 1);
         tNote.set(p.note); tNote.hidden = st.pure || !p.note;
         // 배기
-        const L = 16 + 14 * clamp(p.V9 / 3000, 0, 1);
-        plumeP.scaling.set(L, 1, 1); plumeP.position.set(xF + L / 2, (yF + cowlY - 3) / 2 - 1.5, 0); plumeP.rotationQuaternion = Quaternion.RotationAxis(Vector3.Forward(), -0.15).multiply(Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2)); plumeP.setEnabled(burning && !st.pure);
-        plumeM.alpha = 0.12 + 0.25 * clamp(ctx.num("phi"), 0, 1);
+        scJet.update(dt, { on: true, T: burning ? 2600 : 600, M: 1.6, rExit: 2.0, kind: burning ? "h2" : "dry", power: clamp(ctx.num("phi"), 0, 1), flowSpeed: 3 + 10 * Math.pow(ctx.num("spd") / 100, 2) });
         if (!st.pure && ctx.val("showFlow")) {
           const pr = prof(p);
           flow.update(dt, (x) => (0.6 + 0.004 * sampleAt(pr, x, (q) => q.V)) * s, (x) => (burning || x < -2 ? tempColor(sampleAt(pr, x, (q) => q.T)) : tempColor(sampleAt(pr, Math.min(x, -2), (q) => q.T))));

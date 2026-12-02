@@ -5,7 +5,8 @@ import type { CamPreset, Control, Ctx, Model, ModelApi } from "../core/types";
 import { TAU, V3, clamp, lerp } from "../core/util";
 import { gasTurbine, type GTSpec, type Perf } from "../jet/cycle";
 import { isa } from "../jet/gas";
-import { AxialFlow, GlowBlobs, bladeRow, casing, disc, makePlume, solid, spinner, tempColor } from "../jet/parts";
+import { AxialFlow, GlowBlobs, bladeRow, casing, disc, solid, spinner, tempColor } from "../jet/parts";
+import { makeJet } from "../jet/plume";
 import { drawIsp, drawStations, drawTS } from "./graphs";
 
 export interface Row { kind: "fan" | "comp" | "stator" | "turb" | "tstator" | "ogv" | "impeller"; name?: string; x: number; rh: number; rt: number; n: number; chord: number; st0: number; st1: number; spool: "lp" | "hp" | "pt" | null; info?: [string, string] }
@@ -28,6 +29,10 @@ export interface Geom {
   shafts: { x0: number; x1: number; r: number; spool: "lp" | "hp" | "pt" }[];
   prop?: { x: number; r: number; n: number; gearX: number };
   labels: [string, number, number, number, string?][];
+  gearbox?: { x: number; y: number };            // 보기 장치 기어 상자 (엔진 아래)
+  pylon?: { x0: number; x1: number; y: number }; // 날개에 매다는 파일런 (엔진 위)
+  chevrons?: { x: number; r: number; n: number }[];
+  caseR?: number;                                 // 연소실 둘레 연료 매니폴드 반지름
 }
 export interface GTDef {
   id: string; name: string; short: string; icon: string; sub: string; chain: string[]; explain: string;
@@ -46,6 +51,7 @@ export function makeGasTurbineModel(d: GTDef): Model {
     { id: "spd", label: "흐름 · 회전 보기 빠르기", min: 0, max: 100, step: 1, value: 35, hint: "실제 팬은 1초에 수십 바퀴, 공기는 초속 수백 m 로 흘러 눈으로 따라갈 수 없다. 화면에서는 이만큼 느리게 보인다" },
     { id: "graph", type: "select", label: "그래프", value: "st", options: [["st", "엔진 속 위치별 압력 · 온도 · 속도"], ["ts", "T-s 선도 (브레이턴 사이클)"], ["isp", "엔진 종류별 비추력 비교"]] },
     { id: "showFlow", type: "check", label: "공기 · 가스 흐름 알갱이 (색 = 온도)", value: true },
+    { id: "night", type: "check", label: "🌙 어두운 배경 (밤 시험장 — 불꽃이 잘 보임)", value: false },
   ];
   return {
     id: d.id, name: d.name, short: d.short, icon: d.icon, sub: d.sub, chain: d.chain, explain: d.explain, controls,
@@ -139,6 +145,34 @@ export function makeGasTurbineModel(d: GTDef): Model {
           if (k === 0) info(m, "가변 노즐 (꽃잎)", "여러 장의 판이 겹쳐 노즐 출구 넓이를 바꾼다. 애프터버너를 켜면 가스가 많아지므로 활짝 열고, 초음속에서는 좁아졌다 넓어지는(수렴-확산) 모양이 되어 가스를 초음속으로 가속한다.");
         }
       }
+      // 바깥 장치: 연료 매니폴드 · 점화 플러그 · 보기 장치 기어 상자 · 파일런 · 셰브런
+      {
+        const mR = G.caseR ?? C.rOut + 0.55;
+        const man = MeshBuilder.CreateTorus("fuelManifold", { diameter: 2 * mR, thickness: 0.22, tessellation: 64 }, scene); man.rotation.z = Math.PI / 2; man.position.x = C.x0 + 0.2; man.material = nzM;
+        info(man, "연료 매니폴드", "연소실 둘레를 감싼 연료 고리 관. 연료 펌프에서 온 고압 연료를 연료 노즐마다 고르게 나눠 준다.");
+        const pig = MeshBuilder.CreateCylinder("pigtail", { height: mR - C.rOut + 0.1, diameter: 0.12 }, scene); pig.material = nzM;
+        for (let k = 0; k < C.n; k++) { const a = (k / C.n) * TAU; pig.thinInstanceAdd(Matrix.Translation(C.x0 + 0.2, (C.rOut + mR) / 2, 0).multiply(Matrix.RotationX(a))); }
+        const ign = MeshBuilder.CreateCylinder("igniter", { height: 1.4, diameter: 0.3, tessellation: 12 }, scene); ign.material = M.ceramic;
+        for (const a of [Math.PI * 0.35, Math.PI * 0.65]) ign.thinInstanceAdd(Matrix.Translation(C.x0 + 1.4, C.rOut + 0.6, 0).multiply(Matrix.RotationX(a)));
+        info(ign, "점화 플러그 (이그나이터)", "시동할 때만 불꽃을 튀겨 연소실에 불을 붙인다. 한 번 붙은 불꽃은 연료와 공기가 계속 들어오는 한 스스로 꺼지지 않는다.");
+        if (G.gearbox) {
+          const gb = MeshBuilder.CreateBox("accGearbox", { width: 6, height: 1.6, depth: 2.6 }, scene); gb.position.set(G.gearbox.x, G.gearbox.y, 0); gb.material = mats.casing;
+          const tower = MeshBuilder.CreateCylinder("towerShaft", { height: Math.abs(G.gearbox.y) - 1.5, diameter: 0.35 }, scene); tower.position.set(G.gearbox.x + 2.4, G.gearbox.y / 2, 0); tower.material = M.steel;
+          const acc = MeshBuilder.CreateCylinder("accessory", { height: 1.6, diameter: 1.1, tessellation: 20 }, scene); acc.material = M.alu;
+          for (const dx of [-2.2, -0.8, 0.6, 2.0]) acc.thinInstanceAdd(Matrix.Translation(G.gearbox.x + dx, G.gearbox.y - 1.4, 0));
+          info(gb, "보기 장치 기어 상자", "고압 축에서 수직 축(타워 샤프트)으로 힘을 빼내 연료 펌프 · 오일 펌프 · 유압 펌프 · 발전기를 돌린다. 시동할 때는 반대로 시동기가 이 기어를 통해 고압 축을 돌린다.");
+          info(acc, "보기 장치 (연료 · 오일 · 유압 펌프, 발전기)", "엔진과 비행기에 필요한 연료 압력 · 윤활유 · 유압 · 전기를 만든다.");
+        }
+        if (G.pylon) {
+          const py = MeshBuilder.CreateBox("pylon", { width: G.pylon.x1 - G.pylon.x0, height: 4, depth: 1.2 }, scene); py.position.set((G.pylon.x0 + G.pylon.x1) / 2, G.pylon.y + 2, 0); py.material = M.mat("pylonMat", { color: "#d9dde0", spec: 0.3 });
+          info(py, "파일런", "엔진을 날개 아래에 매다는 기둥. 추력 수십 톤을 날개로 전하고, 연료 · 전선 · 블리드 공기 관이 이 속을 지난다.");
+        }
+        for (const cv of G.chevrons ?? []) {
+          const tab = MeshBuilder.CreateDisc("chevron", { radius: 0.62, tessellation: 3, sideOrientation: 2 }, scene); tab.material = mats.cowl;
+          for (let k = 0; k < cv.n; k++) { const a = (k / cv.n) * TAU; tab.thinInstanceAdd(Matrix.Scaling(1, 1.15, 1).multiply(Matrix.RotationX(Math.PI / 2)).multiply(Matrix.RotationZ(-0.1)).multiply(Matrix.Translation(cv.x + 0.3, cv.r - 0.04, 0)).multiply(Matrix.RotationX(a))); }
+          info(tab, "셰브런 (톱니 노즐)", "노즐 끝의 톱니가 빠른 배기와 바깥 공기를 부드럽게 섞어 큰 소용돌이를 잘게 부숴 소음을 줄인다.");
+        }
+      }
       // 프로펠러 · 감속 기어
       let propNode: TransformNode | null = null;
       if (G.prop) {
@@ -153,10 +187,12 @@ export function makeGasTurbineModel(d: GTDef): Model {
       // 흐름 알갱이 · 배기
       const coreF = new AxialFlow(ctx, "coreFlow", G.corePath, 520, 0.24);
       const bypF = G.bypassPath ? new AxialFlow(ctx, "bypFlow", G.bypassPath, 520, 0.26) : null;
-      const plumeF = new AxialFlow(ctx, "plumeFlow", [[G.exit.x, 0, G.exit.r], [G.exit.x + G.exit.plume, 0, G.exit.r * 0.6]], 260, 0.3);
+      const plumeF = new AxialFlow(ctx, "plumeFlow", [[G.exit.x, 0, G.exit.r], [G.exit.x + G.exit.plume, 0, G.exit.r * 1.6]], 140, 0.2);
       const inletF = new AxialFlow(ctx, "inletFlow", [[G.xr[0] - 8, 0, (G.bypassPath ? G.bypassPath[0][2] : G.corePath[0][2]) * 1.05], [G.xr[0], 0, (G.bypassPath ? G.bypassPath[0][2] : G.corePath[0][2])]], 160, 0.22);
       const bypPlume = G.bypassExit ? new AxialFlow(ctx, "bypPlume", [[G.bypassExit.x, G.exit.r * 1.05, G.bypassExit.r], [G.bypassExit.x + 18, G.exit.r * 1.2, G.bypassExit.r * 1.1]], 260, 0.26) : null;
-      const plume = makePlume(ctx, "plume", G.exit.x, G.exit.r, G.exit.plume);
+      const jet = makeJet(ctx, "jet", G.exit.x, G.exit.r, G.exit.plume * 1.3);
+      const bypJet = G.bypassExit ? makeJet(ctx, "bypJet", G.bypassExit.x, G.bypassExit.r, 26) : null;
+      const nozLight = new PointLight("nozzleLight", V3(G.exit.x + 3, 0, 0), scene); nozLight.diffuse = Color3.FromHexString("#ff8a3a"); nozLight.range = 26; nozLight.intensity = 0;
       const helpers: AbstractMesh[] = [coreF.mesh, plumeF.mesh, inletF.mesh, ...(bypF ? [bypF.mesh] : []), ...(bypPlume ? [bypPlume.mesh] : [])];
       // 이름표
       for (const [t, x, y, z, cls] of G.labels) ctx.label(t, V3(x, y, z), { cls, maxDist: 160 });
@@ -195,19 +231,23 @@ export function makeGasTurbineModel(d: GTDef): Model {
           // 뜨거운 부품 · 불꽃
           const T4 = perf.tt4, T45 = perf.stations.find((q) => q.id === "45")?.Tt ?? T4, T5 = perf.stations.find((q) => q.id === "5")?.Tt ?? T4;
           const hot = (m: StandardMaterial, T: number) => { const k = clamp((T - 750) / 900, 0, 1); m.emissiveColor.set(0.9 * k, 0.32 * k * k, 0.05 * k * k); };
-          hot(mats.hpt, T4); hot(mats.lpt, T45); hot(mats.hot, T5); hot(mats.liner, T4 * 0.8);
+          hot(mats.hpt, T4); hot(mats.lpt, T45); hot(mats.hot, T5 - 200); hot(mats.liner, T4 * 0.8);   // 플러그·케이스는 냉각되어 가스보다 덜 달아오른다
           const fl = clamp(perf.far / 0.03, 0, 1.2);
           flame.mat.emissiveColor = tempColor(T4 + 300); flame.update(st.time, 0.35 + 0.65 * fl); flame.mesh.setEnabled(!st.pure || true);
           fireL.intensity = 1.5 * fl;
           const abOn = !!ctx.val("ab") && !!G.ab;
           if (abFlame) { abFlame.mesh.setEnabled(abOn); if (abOn) { abFlame.mat.emissiveColor = Color3.FromHexString("#ff9a3a"); abFlame.update(st.time, 1); } }
           if (G.nozzlePetals) { const N = G.nozzlePetals, rT = abOn ? N.rMax : lerp(N.rMin, (N.rMin + N.rMax) / 2, 1 - st.thr); const ang = -Math.atan2(N.rIn - rT, N.x1 - N.x0); for (const p of petals) p.node.rotation.z = ang; }
+          document.body.classList.toggle("night", !!ctx.val("night"));
           // 배기 불꽃
           const T9 = perf.stations.find((q) => q.id === "9")?.T ?? 600;
           const strength = clamp(perf.V9 / 900, 0, 1.2);
           const rExit = G.nozzlePetals ? (abOn ? G.nozzlePetals.rMax : lerp(G.nozzlePetals.rMin, (G.nozzlePetals.rMin + G.nozzlePetals.rMax) / 2, 1 - st.thr)) : G.exit.r;
-          const supersonicJet = perf.stations.find((q) => q.id === "9")!.M > 1.05;
-          plume.update(st.pure ? 0 : strength * (abOn ? 1.4 : 0.6), abOn ? Color3.FromHexString("#ff7a30") : tempColor(T9), supersonicJet && !st.pure ? (abOn ? 1 : 0.5) : 0, 2.4 * rExit, rExit);
+          const M9 = perf.stations.find((q) => q.id === "9")!.M;
+          // 배기 제트: 실제 현상이므로 '작동만 보기'에서도 보인다. 터빈 배기는 거의 투명(열 아지랑이), 애프터버너는 밝은 불꽃 + 충격 다이아몬드
+          jet.update(dt, { on: perf.V9 > 40, T: abOn ? (d.spec.abTt ?? 2000) : T9, M: M9, rExit, kind: abOn ? "ab" : "dry", power: clamp(strength, 0, 1), flowSpeed: 1.5 + 6 * s * strength });
+          bypJet?.update(dt, { on: perf.V19 > 30, T: 300, M: 0.8, rExit: G.bypassExit!.r * 0.92, kind: "dry", power: 0.3, flowSpeed: 1 + 4 * s });
+          nozLight.intensity = abOn ? 3.2 : 0.15 * clamp((T9 - 750) / 600, 0, 1);
           if (!st.pure && ctx.val("showFlow")) {
             const cp = profile(perf, coreIds), bp = profile(perf, bypIds);
             coreF.update(dt, (x) => visV(sample(cp, x, (q) => q.V), s), (x) => tempColor(sample(cp, x, (q) => q.T)), (x) => (x > G.combustor.x0 - 6 && x < G.combustor.x1 + 4 ? 0.05 : 0));
